@@ -1,6 +1,7 @@
 // OBSIGNIA public witness.
 // Runs hourly in GitHub Actions. It pulls KAELUM's signed tree heads, checks every one
-// independently (Ed25519 signature, link to the previous batch, and each RFC 3161 timestamp
+// independently (Ed25519 signature, the ML-DSA-65 post-quantum signature where the batch
+// carries one, link to the previous batch, and each RFC 3161 timestamp
 // down to the authority's pinned root), and commits what it has checked to this repository.
 // Git history is public and append-only, so a later rewrite of an already-witnessed batch,
 // a changed key, an unendorsed new key or a broken link is caught here and raised as a failed
@@ -9,11 +10,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as pkijs from 'pkijs';
 import * as asn1js from 'asn1js';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import { makeVerifier, canonical } from './lib/obsignia-verify.mjs';
+import { witnessPqKeys, checkPqSignature } from './lib/pq.mjs';
 
 const ENDPOINT = process.env.OBSIGNIA_ENDPOINT || 'https://kaelum.app/api/apps/68be92c2e8f4f1372ccb3500/functions/integrityApi';
 const APP_ID = '68be92c2e8f4f1372ccb3500';
-const v = makeVerifier({ crypto: globalThis.crypto, pkijs, asn1js });
+const v = makeVerifier({ crypto: globalThis.crypto, pkijs, asn1js, mlDsa: ml_dsa65 });
 const alarms = [];
 const alarm = (msg) => { alarms.push(msg); console.error('ALARM:', msg); };
 const readJson = (f, d) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : d);
@@ -94,6 +97,9 @@ if (keysRes.status >= 400 || !Array.isArray(keysRes.data.keys)) {
     }
   }
   const keys = Object.fromEntries(fs.existsSync('keys') ? fs.readdirSync('keys').map((f) => { const k = readJson(`keys/${f}`); return [k.kid, k]; }) : []);
+  // Post-quantum keys: recorded only when endorsed by an Ed25519 key witnessed above.
+  const list = (d) => (fs.existsSync(d) ? fs.readdirSync(d).map((f) => readJson(`${d}/${f}`)) : []);
+  const pqKeys = await witnessPqKeys({ published: keysRes.data.pqKeys || [], edKeys: Object.values(keys), v, canonical, readJson, writeJson, list, alarm });
 
   // 3. Signed tree heads after the last one witnessed.
   const { data } = await call({ action: 'sths', afterToSeq: state.lastToSeq, limit: 200 });
@@ -101,6 +107,8 @@ if (keysRes.status >= 400 || !Array.isArray(keysRes.data.keys)) {
     const sth = s.sth; const where = `batch ${sth.anchorId} (entries ${sth.fromSeq} to ${sth.toSeq})`;
     const checks = {};
     checks.signature = Boolean(keys[sth.kid]) && await v.verifySth(sth, s.sthSignature, keys[sth.kid].publicKeyJwk);
+    const pq = await checkPqSignature(v, sth, s.sthSignaturePq, pqKeys);
+    if (pq !== null) checks.postQuantumSignature = pq;
     checks.digest = (await v.anchorDigest(sth.merkleRoot, sth.headEntryHash, sth.prevAnchorDigest || null)) === sth.anchorDigest;
     if (state.lastAnchorDigest) {
       checks.link = sth.prevAnchorDigest === state.lastAnchorDigest && sth.fromSeq === state.lastToSeq + 1;
@@ -122,7 +130,7 @@ if (keysRes.status >= 400 || !Array.isArray(keysRes.data.keys)) {
     const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([k]) => k);
     if (failed.length) { alarm(`${where} failed: ${failed.join(', ')}.`); break; }
     const d = new Date(sth.issuedAt);
-    writeJson(`log/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(sth.toSeq).padStart(9, '0')}-${sth.anchorId}.json`, { sth, sthSignature: s.sthSignature, witnesses: witnessed, cosignatures, checks, witnessedAt: new Date().toISOString() });
+    writeJson(`log/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(sth.toSeq).padStart(9, '0')}-${sth.anchorId}.json`, { sth, sthSignature: s.sthSignature, ...(s.sthSignaturePq ? { sthSignaturePq: s.sthSignaturePq } : {}), witnesses: witnessed, cosignatures, checks, witnessedAt: new Date().toISOString() });
     Object.assign(state, { lastToSeq: sth.toSeq, lastAnchorId: sth.anchorId, lastAnchorDigest: sth.anchorDigest, lastIssuedAt: sth.issuedAt, witnessedBatches: state.witnessedBatches + 1 });
     console.log(`Witnessed ${where}: ${witnessed.filter((w) => w.verified).map((w) => w.root).join(' + ')}`);
   }
