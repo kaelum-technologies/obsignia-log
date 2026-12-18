@@ -1,8 +1,8 @@
 {
-  "lastToSeq": 357,
-  "lastAnchorId": "ANCH-48715cbe-20a3-40c1-a7bd-20d6aaa9a69f",
-  "lastAnchorDigest": "fdb77c902c0848f0b01beb8a7f981298720b3d0e022d7739816796794d9655d2",
-  "witnessedBatches": 37,
-  "lastIssuedAt": "2026-12-17T07:04:01.535Z",
-  "lastRun": "2026-12-17T21:17:32.761Z"
+  "lastToSeq": 358,
+  "lastAnchorId": "ANCH-47dc6674-fc73-4394-b67e-08a79d35446c",
+  "lastAnchorDigest": "0fefa79009d9a9fa66b834760f9b5bca4abe86792877fa344a41174490af48b8",
+  "witnessedBatches": 38,
+  "lastIssuedAt": "2026-12-18T00:04:02.645Z",
+  "lastRun": "2026-12-18T00:43:42.585Z"
 }
